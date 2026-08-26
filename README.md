@@ -56,3 +56,4 @@ FastAPI startup, not during Python module import.
 `user-service` pins `bcrypt==4.0.1` for compatibility with Passlib 1.7.4.
 Registration and login now log the actual server-side exception and return a
 safe error type. Legacy `users.password` data is migrated per user at login.
+testing the beta version
