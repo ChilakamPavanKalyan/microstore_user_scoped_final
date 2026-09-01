@@ -1,0 +1,112 @@
+name: MicroStore CI-CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ap-south-1
+  EKS_CLUSTER_NAME: microstore-eks-dev
+  K8S_NAMESPACE: microstore
+
+jobs:
+  test:
+    name: Test application
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile Python services
+        run: |
+          set -e
+          python -m compileall -q user-service product-service order-service payment-service
+      - name: Frontend build
+        working-directory: frontend
+        run: |
+          npm install
+          npm run build
+      - name: Smoke test syntax
+        run: python -m py_compile tests/smoke_test.py
+
+  build-and-push:
+    name: Build and push images
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      registry: ${{ steps.login-ecr.outputs.registry }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_GITHUB_ACTIONS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Login to ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - name: Build and push images
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          TAG: ${{ github.sha }}
+        run: |
+          set -e
+          docker build -t "$REGISTRY/microstore-user:$TAG" ./user-service
+          docker push "$REGISTRY/microstore-user:$TAG"
+          docker build -t "$REGISTRY/microstore-product:$TAG" ./product-service
+          docker push "$REGISTRY/microstore-product:$TAG"
+          docker build -t "$REGISTRY/microstore-order:$TAG" ./order-service
+          docker push "$REGISTRY/microstore-order:$TAG"
+          docker build -t "$REGISTRY/microstore-payment:$TAG" ./payment-service
+          docker push "$REGISTRY/microstore-payment:$TAG"
+          docker build -t "$REGISTRY/microstore-frontend:$TAG" ./frontend
+          docker push "$REGISTRY/microstore-frontend:$TAG"
+
+  deploy:
+    name: Deploy to EKS
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configure AWS credentials with OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_GITHUB_ACTIONS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Configure kubectl
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"
+      - name: Apply Kubernetes resources
+        run: kubectl apply -k k8s
+      - name: Update images
+        env:
+          REGISTRY: ${{ needs.build-and-push.outputs.registry }}
+          TAG: ${{ github.sha }}
+        run: |
+          kubectl -n "$K8S_NAMESPACE" set image deployment/user-service user-service="$REGISTRY/microstore-user:$TAG"
+          kubectl -n "$K8S_NAMESPACE" set image deployment/product-service product-service="$REGISTRY/microstore-product:$TAG"
+          kubectl -n "$K8S_NAMESPACE" set image deployment/order-service order-service="$REGISTRY/microstore-order:$TAG"
+          kubectl -n "$K8S_NAMESPACE" set image deployment/payment-service payment-service="$REGISTRY/microstore-payment:$TAG"
+          kubectl -n "$K8S_NAMESPACE" set image deployment/frontend frontend="$REGISTRY/microstore-frontend:$TAG"
+      - name: Wait for rollout
+        run: |
+          kubectl rollout status deployment/user-service -n "$K8S_NAMESPACE" --timeout=180s
+          kubectl rollout status deployment/product-service -n "$K8S_NAMESPACE" --timeout=180s
+          kubectl rollout status deployment/order-service -n "$K8S_NAMESPACE" --timeout=180s
+          kubectl rollout status deployment/payment-service -n "$K8S_NAMESPACE" --timeout=180s
+          kubectl rollout status deployment/frontend -n "$K8S_NAMESPACE" --timeout=180s
+      - name: Show status
+        run: |
+          kubectl get pods -n "$K8S_NAMESPACE"
+          kubectl get svc -n "$K8S_NAMESPACE"
+          kubectl get ingress -n "$K8S_NAMESPACE"

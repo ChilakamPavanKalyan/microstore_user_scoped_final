@@ -1,0 +1,7 @@
+# Create this ConfigMap from the real AWS RDS CA bundle before deployment:
+# kubectl create configmap rds-ca -n microstore --from-file=global-bundle.pem=./global-bundle.pem
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rds-ca
+  namespace: microstore

@@ -1,0 +1,21 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - config/namespace.yaml
+  - config/app-config.yaml
+  - deployments/user-service-deployment.yaml
+  - deployments/product-service-deployment.yaml
+  - deployments/order-service-deployment.yaml
+  - deployments/payment-service-deployment.yaml
+  - deployments/frontend-deployment.yaml
+  - services/user-service-service.yaml
+  - services/product-service-service.yaml
+  - services/order-service-service.yaml
+  - services/payment-service-service.yaml
+  - services/frontend-service.yaml
+  - ingress/microstore-ingress.yaml
+  - hpa/user-service-hpa.yaml
+  - hpa/product-service-hpa.yaml
+  - hpa/order-service-hpa.yaml
+  - hpa/payment-service-hpa.yaml
+  - hpa/frontend-hpa.yaml
